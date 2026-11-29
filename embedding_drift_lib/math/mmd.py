@@ -168,8 +168,8 @@ def is_drift_significant(
     p_value = (exceedances + 1) / (n_permutations + 1)
 
     return {
-        "observed_mmd": round(observed_mmd, 6),
-        "p_value": round(float(p_value), 4),
+        "observed_mmd": float(observed_mmd),
+        "p_value": float(p_value),
         "is_significant": bool(p_value < alpha),
         "null_mmd_mean": round(float(null_mmds.mean()), 6),
         "null_mmd_p95": round(float(np.percentile(null_mmds, 95)), 6),

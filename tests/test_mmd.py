@@ -78,8 +78,8 @@ def test_permutation_test_precomputes_one_pooled_kernel_and_matches_reference(mo
     assert kernel_calls[0][0] == (48, 5)
     assert kernel_calls[0][1] == (48, 5)
     assert kernel_calls[0][2] == pytest.approx(gamma)
-    assert result["observed_mmd"] == round(expected_observed, 6)
-    assert result["p_value"] == round(expected_p, 4)
+    assert result["observed_mmd"] == pytest.approx(expected_observed, abs=1e-12)
+    assert result["p_value"] == pytest.approx(expected_p, abs=1e-12)
     assert result["null_mmd_mean"] == round(float(expected_null.mean()), 6)
     assert result["null_mmd_p95"] == round(float(np.percentile(expected_null, 95)), 6)
 
@@ -147,3 +147,29 @@ def test_significance_rejects_invalid_parameters(kwargs, message):
     samples = np.ones((3, 2))
     with pytest.raises(ValueError, match=message):
         mmd.is_drift_significant(samples, samples, **kwargs)
+
+
+def test_permutation_result_preserves_statistic_and_p_value_precision(monkeypatch):
+    samples = np.array([[0.0], [1.0], [2.0], [3.0]])
+    calls = 0
+
+    def controlled_mmd(_kernel, _x_indices, _y_indices):
+        nonlocal calls
+        calls += 1
+        return 0.12345649 if calls == 1 else 0.0
+
+    monkeypatch.setattr(mmd, "_compute_mmd_from_kernel", controlled_mmd)
+    alpha = 0.00498
+    result = mmd.is_drift_significant(
+        samples[:2],
+        samples[2:],
+        n_permutations=200,
+        alpha=alpha,
+        random_state=7,
+    )
+
+    expected_p_value = 1 / 201
+    assert result["observed_mmd"] == pytest.approx(0.12345649, abs=1e-12)
+    assert result["p_value"] == pytest.approx(expected_p_value, abs=1e-12)
+    assert result["is_significant"] is True
+    assert result["is_significant"] is (result["p_value"] < alpha)
