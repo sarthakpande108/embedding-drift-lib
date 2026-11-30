@@ -7,7 +7,7 @@ No external services required — no Supabase, no alerts, no API keys.
 
 import functools
 import logging
-from asyncio import create_task
+from asyncio import create_task, current_task
 from collections import deque
 from typing import Callable, Optional
 import numpy as np
@@ -231,6 +231,7 @@ class DriftMonitor:
 
         batch_size = min(buffered, self.config.analysis_batch_size)
         self._analysis_running = True
+        analysis_succeeded = False
         try:
             reference = self.snapshot_manager.load_latest()
             if reference is None:
@@ -247,6 +248,7 @@ class DriftMonitor:
             for _ in range(batch_size):
                 self._query_buffer.popleft()
             self._last_report = report
+            analysis_succeeded = True
 
             logger.info(
                 f"[{self.config.index_name}] drift={report.drift_type} "
@@ -260,6 +262,13 @@ class DriftMonitor:
             return None
         finally:
             self._analysis_running = False
+            # A concurrent burst can leave one or more complete batches queued
+            # while this task is waiting to run. Drain them without requiring a
+            # later embedding request, but never spin on a failed analysis.
+            if self._analysis_task is current_task():
+                self._analysis_task = None
+            if analysis_succeeded and len(self._query_buffer) >= self.config.analysis_batch_size:
+                self._schedule_analysis()
 
     def _extract_vectors(self, response) -> list[np.ndarray]:
         """Extract embedding vectors from various response formats."""

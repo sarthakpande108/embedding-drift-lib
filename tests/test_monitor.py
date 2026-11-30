@@ -279,3 +279,46 @@ async def test_create_snapshot_discards_incompatible_prebaseline_samples(tmp_pat
         np.asarray(list(monitor._query_buffer)),
         np.array([[4.0, 5.0]], dtype=np.float32),
     )
+
+
+
+@pytest.mark.asyncio
+async def test_background_analysis_drains_already_buffered_batches(tmp_path):
+    monitor = make_monitor(tmp_path, batch_size=2, max_buffer_size=8)
+    analyser = RecordingAnalyser()
+    monitor.analyser = analyser
+    monitor.snapshot_manager.load_latest = lambda: np.full((5, 2), 10.0)
+    monitor._query_buffer.extend(
+        np.array([float(index), float(index)], dtype=np.float32)
+        for index in range(6)
+    )
+
+    first = await monitor._run_analysis()
+    assert first is analyser.report
+    assert monitor.current_sample_size == 4
+    assert len(analyser.calls) == 1
+
+    # The successful run should schedule the remaining complete batches. Wait
+    # for each task because each completed task may enqueue the next one.
+    while monitor._analysis_task is not None:
+        task = monitor._analysis_task
+        await task
+
+    assert monitor.current_sample_size == 0
+    assert len(analyser.calls) == 3
+
+
+@pytest.mark.asyncio
+async def test_failed_background_analysis_keeps_backlog_without_retry_loop(tmp_path):
+    monitor = make_monitor(tmp_path, batch_size=2, max_buffer_size=8)
+    monitor.analyser = RecordingAnalyser(error=RuntimeError("temporary failure"))
+    monitor.snapshot_manager.load_latest = lambda: np.full((5, 2), 10.0)
+    monitor._query_buffer.extend(
+        np.array([float(index), float(index)], dtype=np.float32)
+        for index in range(4)
+    )
+
+    report = await monitor._run_analysis()
+    assert report is None
+    assert monitor.current_sample_size == 4
+    assert monitor._analysis_task is None
