@@ -14,8 +14,9 @@ import numpy as np
 
 from .config import DriftConfig
 from .analyser import DriftAnalyser, DriftReport
+from .math.projector import DriftProjector
 from .sampler import StratifiedReservoirSampler, AdaptiveSamplingScheduler
-from .storage.snapshots import SnapshotManager
+from .storage.snapshots import SnapshotManager, validate_snapshot_vectors
 
 logger = logging.getLogger("embedding_drift_lib")
 
@@ -143,10 +144,22 @@ class DriftMonitor:
         Returns:
             Snapshot ID (8-char hex)
         """
-        vectors = np.asarray(vectors, dtype=np.float32)
+        vectors = validate_snapshot_vectors(vectors)
+
+        # Fit candidate state before publishing the new persistent baseline.
+        # A failed PCA or clustering fit must not deactivate a working snapshot
+        # or replace the in-memory projector/sampler.
+        candidate_projector = DriftProjector(n_components=self.config.pca_components)
+        candidate_projector.fit(vectors)
+        candidate_sampler = StratifiedReservoirSampler(
+            reservoir_size=self.config.reservoir_size,
+            n_clusters=self.config.n_clusters,
+        )
+        candidate_sampler.fit_clusters(vectors)
+
         snapshot_id = self.snapshot_manager.create(vectors, label)
-        self.analyser.projector.fit(vectors)
-        self.sampler.fit_clusters(vectors)
+        self.analyser.projector = candidate_projector
+        self.sampler = candidate_sampler
 
         # Calls may have been captured before the first baseline existed.
         # Discard samples that cannot be projected in the newly fitted space.
