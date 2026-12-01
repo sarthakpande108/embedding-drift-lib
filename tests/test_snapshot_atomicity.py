@@ -1,4 +1,4 @@
-import json
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -51,16 +51,23 @@ def test_failed_new_metadata_write_preserves_previous_active_snapshot(tmp_path, 
 
 
 def test_load_latest_uses_creation_time_if_multiple_snapshots_are_active(tmp_path, monkeypatch):
+    ids = iter(["f" * 32, "0" * 32])
+    monkeypatch.setattr(
+        "embedding_drift_lib.storage.snapshots.uuid.uuid4",
+        lambda: SimpleNamespace(hex=next(ids)),
+    )
     manager = SnapshotManager(str(tmp_path))
     older = np.full((4, 2), 1.0, dtype=np.float32)
     newer = np.full((4, 2), 2.0, dtype=np.float32)
     older_id = manager.create(older)
     newer_id = manager.create(newer)
 
+    # Simulate an interrupted cleanup that left the older metadata active.
     older_meta = manager._load_meta(older_id)
     older_meta["active"] = True
     manager._save_meta(older_id, older_meta)
 
+    # The newer snapshot has a lexicographically smaller random ID.
     np.testing.assert_array_equal(manager.load_latest(), newer)
     assert manager._load_meta(newer_id)["active"] is True
 
