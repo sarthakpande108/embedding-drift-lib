@@ -90,7 +90,7 @@ def test_project_requires_a_fitted_reference():
 def test_save_and_load_preserve_effective_projection(tmp_path):
     reference = np.random.default_rng(6).normal(size=(25, 3))
     projector = DriftProjector(n_components=50).fit(reference)
-    path = tmp_path / "nested" / "projector.pkl"
+    path = tmp_path / "nested" / "projector.npz"
 
     projector.save(str(path))
     restored = DriftProjector.load(str(path))
