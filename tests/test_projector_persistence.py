@@ -19,8 +19,9 @@ class _PicklePayload:
         return (_write_marker, (self.marker_path,))
 
 
-def test_numpy_archive_round_trip_preserves_projection(tmp_path):
-    reference = np.random.default_rng(21).normal(size=(25, 4))
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_numpy_archive_round_trip_preserves_projection(tmp_path, dtype):
+    reference = np.random.default_rng(21).normal(size=(25, 4)).astype(dtype)
     projector = DriftProjector(n_components=3).fit(reference)
     path = tmp_path / "projector.npz"
 
@@ -69,3 +70,31 @@ def test_load_rejects_incomplete_numpy_archive(tmp_path):
 def test_load_requires_boolean_unsafe_pickle_opt_in(tmp_path):
     with pytest.raises(TypeError, match="must be a boolean"):
         DriftProjector.load(tmp_path / "unused", allow_unsafe_pickle="yes")
+
+
+def test_failed_atomic_replace_preserves_previous_archive(tmp_path, monkeypatch):
+    baseline = np.random.default_rng(31).normal(size=(20, 4))
+    replacement = np.random.default_rng(32).normal(size=(20, 4))
+    path = tmp_path / "projector.npz"
+
+    original = DriftProjector(n_components=2).fit(baseline)
+    original.save(path)
+    original_bytes = path.read_bytes()
+    expected_projection = original.project(baseline)
+
+    candidate = DriftProjector(n_components=2).fit(replacement)
+
+    def fail_replace(_source, _destination):
+        raise OSError("simulated atomic replacement failure")
+
+    monkeypatch.setattr(
+        "embedding_drift_lib.math.projector.os.replace",
+        fail_replace,
+    )
+    with pytest.raises(OSError, match="simulated atomic replacement failure"):
+        candidate.save(path)
+
+    assert path.read_bytes() == original_bytes
+    restored = DriftProjector.load(path)
+    np.testing.assert_allclose(restored.project(baseline), expected_projection)
+    assert list(tmp_path.glob(".projector.npz.*.tmp")) == []
