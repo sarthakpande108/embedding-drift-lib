@@ -106,6 +106,10 @@ DriftMonitor wrapper (transparent)
     +-- Returns DriftReport
 ```
 
+## Projector persistence
+
+`DriftProjector.save()` writes a versioned NumPy archive containing numeric PCA arrays and JSON metadata. `DriftProjector.load()` uses `allow_pickle=False`, so loading a projector does not execute Python objects. Legacy pickle files created by earlier versions can be migrated with `DriftProjector.load(path, allow_unsafe_pickle=True)` followed by `save()` to a new archive. Pickle loading can execute arbitrary code; use that opt-in only for files from a trusted source.
+
 ## The Math
 
 **MMD (Maximum Mean Discrepancy)** — non-parametric test measuring distance between two distributions without assuming any shape. Uses RBF kernel with median heuristic bandwidth.
