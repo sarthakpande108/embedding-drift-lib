@@ -14,8 +14,18 @@ from sklearn.metrics.pairwise import rbf_kernel, euclidean_distances
 
 def _validate_samples(X: np.ndarray, Y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Normalize and validate two embedding matrices before kernel work."""
-    X = np.asarray(X, dtype=np.float64)
-    Y = np.asarray(Y, dtype=np.float64)
+    # Do not let NumPy silently discard imaginary components during float
+    # conversion: that would make the reported distribution distance describe
+    # a different dataset from the one supplied by the caller.
+    try:
+        raw_X = np.asarray(X)
+        raw_Y = np.asarray(Y)
+        if np.iscomplexobj(raw_X) or np.iscomplexobj(raw_Y):
+            raise ValueError("X and Y must contain real numeric values")
+        X = np.asarray(raw_X, dtype=np.float64)
+        Y = np.asarray(raw_Y, dtype=np.float64)
+    except (TypeError, OverflowError) as exc:
+        raise ValueError("X and Y must contain real numeric values") from exc
 
     if X.ndim != 2 or Y.ndim != 2:
         raise ValueError("X and Y must be 2D arrays with shape (n_samples, n_features)")

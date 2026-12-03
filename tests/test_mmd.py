@@ -173,3 +173,20 @@ def test_permutation_result_preserves_statistic_and_p_value_precision(monkeypatc
     assert result["p_value"] == pytest.approx(expected_p_value, abs=1e-12)
     assert result["is_significant"] is True
     assert result["is_significant"] is (result["p_value"] < alpha)
+
+
+@pytest.mark.parametrize(
+    "X,Y",
+    [
+        (np.array([[1.0 + 2.0j]]), np.array([[1.0]])),
+        (np.array([[1.0]]), np.array([[1.0 - 3.0j]])),
+    ],
+)
+def test_compute_mmd_rejects_complex_samples_without_discarding_imaginary_parts(X, Y):
+    with pytest.raises(ValueError, match="real numeric values"):
+        mmd.compute_mmd(X, Y)
+
+
+def test_compute_mmd_rejects_non_convertible_sample_values():
+    with pytest.raises(ValueError, match="real numeric values"):
+        mmd.compute_mmd(np.array([["not-a-number"]]), np.array([[1.0]]))
