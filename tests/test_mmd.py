@@ -173,3 +173,24 @@ def test_permutation_result_preserves_statistic_and_p_value_precision(monkeypatc
     assert result["p_value"] == pytest.approx(expected_p_value, abs=1e-12)
     assert result["is_significant"] is True
     assert result["is_significant"] is (result["p_value"] < alpha)
+
+
+@pytest.mark.parametrize(
+    "X,Y",
+    [
+        (np.array([[1.0 + 5.0j]]), np.array([[1.0]])),
+        (np.array([[1.0]]), np.array([[1.0 - 3.0j]])),
+        ([[1.0 + 5.0j]], [[1.0]]),
+    ],
+)
+def test_compute_mmd_rejects_complex_observations_without_discarding_imaginary_parts(X, Y):
+    with pytest.raises(ValueError, match="real-valued"):
+        mmd.compute_mmd(X, Y)
+
+
+def test_significance_test_rejects_complex_observations():
+    reference = np.array([[0.0], [1.0]], dtype=np.complex128)
+    current = np.array([[0.0], [1.0]], dtype=np.float64)
+
+    with pytest.raises(ValueError, match="real-valued"):
+        mmd.is_drift_significant(reference, current, n_permutations=9)
