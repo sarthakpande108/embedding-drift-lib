@@ -24,3 +24,17 @@ def test_mmd_score_is_symmetric_when_reference_and_current_are_swapped():
     # A two-sample MMD statistic must not depend on which sample is named
     # reference. Reference-only PCA violates this when components are truncated.
     assert forward.mmd_score == pytest.approx(reverse.mmd_score, abs=1e-6)
+
+
+@pytest.mark.parametrize(
+    "reference,current",
+    [
+        (np.array([[1.0 + 5.0j], [2.0 + 1.0j]]), np.array([[1.0], [2.0]])),
+        (np.array([[1.0], [2.0]]), np.array([[1.0 - 3.0j], [2.0 + 4.0j]])),
+        ([[1.0 + 5.0j], [2.0 + 1.0j]], [[1.0], [2.0]]),
+    ],
+)
+def test_analyser_rejects_complex_observations_before_float32_cast(reference, current):
+    analyser = DriftAnalyser(DriftConfig(index_name="complex-input"))
+    with pytest.raises(ValueError, match="real-valued"):
+        analyser.analyse(reference, current)

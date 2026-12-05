@@ -102,8 +102,22 @@ class DriftAnalyser:
         Returns:
             DriftReport with severity, cause, and recommendation.
         """
-        reference = np.asarray(reference, dtype=np.float32)
-        current   = np.asarray(current,   dtype=np.float32)
+        # Reject complex values before float32 conversion: NumPy otherwise
+        # discards their imaginary components and changes the tested population.
+        try:
+            raw_reference = np.asarray(reference)
+            raw_current = np.asarray(current)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Both inputs must be rectangular numeric matrices") from exc
+
+        if np.iscomplexobj(raw_reference) or np.iscomplexobj(raw_current):
+            raise ValueError("Reference and current observations must be real-valued")
+
+        try:
+            reference = np.asarray(raw_reference, dtype=np.float32)
+            current = np.asarray(raw_current, dtype=np.float32)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("Both inputs must contain real-valued numeric observations") from exc
 
         if reference.ndim != 2 or current.ndim != 2:
             raise ValueError("Both reference and current must be 2D arrays (n_samples, dim)")
