@@ -38,3 +38,32 @@ def test_analyser_rejects_complex_observations_before_float32_cast(reference, cu
     analyser = DriftAnalyser(DriftConfig(index_name="complex-input"))
     with pytest.raises(ValueError, match="real-valued"):
         analyser.analyse(reference, current)
+
+
+@pytest.mark.parametrize(
+    "reference,current",
+    [
+        (np.array([[1e100], [2e100]], dtype=np.float64), np.array([[1.0], [2.0]])),
+        (np.array([[1.0], [2.0]]), np.array([[1e100], [2e100]], dtype=np.float64)),
+        (np.array([[np.nan], [1.0]]), np.array([[1.0], [2.0]])),
+        (np.array([[1.0], [2.0]]), np.array([[np.inf], [2.0]])),
+    ],
+)
+def test_analyser_rejects_non_finite_values_after_float32_conversion(reference, current):
+    analyser = DriftAnalyser(DriftConfig(index_name="non-finite-input"))
+    with pytest.raises(ValueError, match="finite values"):
+        analyser.analyse(reference, current)
+
+
+@pytest.mark.parametrize(
+    "reference,current,message",
+    [
+        (np.empty((0, 2)), np.ones((2, 2)), "at least one sample"),
+        (np.ones((2, 2)), np.empty((0, 2)), "at least one sample"),
+        (np.empty((2, 0)), np.empty((2, 0)), "at least one feature"),
+    ],
+)
+def test_analyser_rejects_empty_observation_matrices(reference, current, message):
+    analyser = DriftAnalyser(DriftConfig(index_name="empty-input"))
+    with pytest.raises(ValueError, match=message):
+        analyser.analyse(reference, current)

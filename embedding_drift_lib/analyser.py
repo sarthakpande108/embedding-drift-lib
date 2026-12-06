@@ -114,16 +114,28 @@ class DriftAnalyser:
             raise ValueError("Reference and current observations must be real-valued")
 
         try:
-            reference = np.asarray(raw_reference, dtype=np.float32)
-            current = np.asarray(raw_current, dtype=np.float32)
+            # Finite float64 values can overflow during this precision reduction.
+            # Suppress NumPy's warning here and report the invalid batch consistently
+            # through the public analyser's ValueError contract below.
+            with np.errstate(over="ignore", invalid="ignore"):
+                reference = np.asarray(raw_reference, dtype=np.float32)
+                current = np.asarray(raw_current, dtype=np.float32)
         except (TypeError, ValueError, OverflowError) as exc:
             raise ValueError("Both inputs must contain real-valued numeric observations") from exc
 
         if reference.ndim != 2 or current.ndim != 2:
             raise ValueError("Both reference and current must be 2D arrays (n_samples, dim)")
+        if reference.shape[0] == 0 or current.shape[0] == 0:
+            raise ValueError("Reference and current must each contain at least one sample")
+        if reference.shape[1] == 0 or current.shape[1] == 0:
+            raise ValueError("Reference and current must each contain at least one feature")
         if reference.shape[1] != current.shape[1]:
             raise ValueError(
                 f"Dimension mismatch: reference={reference.shape[1]}, current={current.shape[1]}"
+            )
+        if not np.isfinite(reference).all() or not np.isfinite(current).all():
+            raise ValueError(
+                "Reference and current must contain only finite values after float32 conversion"
             )
 
         # A permutation test requires a representation selected without group
