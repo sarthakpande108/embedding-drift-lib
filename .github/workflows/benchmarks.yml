@@ -1,0 +1,37 @@
+name: Synthetic drift benchmarks
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - "embedding_drift_lib/**"
+      - "benchmarks/**"
+      - "pyproject.toml"
+      - ".github/workflows/benchmarks.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install package
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e .
+      - name: Run synthetic benchmark
+        run: |
+          python benchmarks/benchmark_synthetic.py \
+            --replicates 10 \
+            --samples 64 \
+            --dimensions 12 \
+            --permutations 49 | tee benchmark-results.md
+          cat benchmark-results.md >> "$GITHUB_STEP_SUMMARY"
