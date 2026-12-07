@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "embedding-drift-lib"
-version = "0.1.1"
-description = "Detect when your RAG vector index silently drifts from reality — pure Python, no external services."
+version = "0.1.2"
+description = "Detect distribution and coverage drift in RAG embedding populations with statistical tests."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -37,9 +37,9 @@ openai = ["openai>=1.30"]
 dev    = ["pytest>=8.0", "pytest-asyncio>=0.23"]
 
 [project.urls]
-Homepage   = "https://github.com/sarthakpande108/embedding-drift-monitor"
-Repository = "https://github.com/sarthakpande108/embedding-drift-monitor"
-Issues     = "https://github.com/sarthakpande108/embedding-drift-monitor/issues"
+Homepage   = "https://github.com/sarthakpande108/embedding-drift-lib"
+Repository = "https://github.com/sarthakpande108/embedding-drift-lib"
+Issues     = "https://github.com/sarthakpande108/embedding-drift-lib/issues"
 
 [tool.setuptools.packages.find]
 include = ["embedding_drift_lib*"]
