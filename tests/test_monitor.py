@@ -1,4 +1,6 @@
 import asyncio
+import threading
+import time
 
 import numpy as np
 import pytest
@@ -322,3 +324,81 @@ async def test_failed_background_analysis_keeps_backlog_without_retry_loop(tmp_p
     assert report is None
     assert monitor.current_sample_size == 4
     assert monitor._analysis_task is None
+
+
+@pytest.mark.asyncio
+async def test_background_analysis_does_not_block_or_discard_new_vectors(tmp_path):
+    monitor = make_monitor(tmp_path, batch_size=2, max_buffer_size=2)
+    analysis_finished = threading.Event()
+    ticker_ran_while_analysis_was_running = asyncio.Event()
+
+    class SlowAnalyser:
+        def analyse(self, reference, current):
+            time.sleep(0.15)
+            analysis_finished.set()
+            return FakeReport()
+
+    monitor.analyser = SlowAnalyser()
+    monitor.snapshot_manager.load_latest = lambda: np.ones((5, 2), dtype=np.float32)
+    monitor._query_buffer.extend(
+        [np.array([1.0, 2.0]), np.array([3.0, 4.0])]
+    )
+
+    async def embed_new_vectors():
+        await asyncio.sleep(0.02)
+        if not analysis_finished.is_set():
+            ticker_ran_while_analysis_was_running.set()
+        return np.array([[5.0, 6.0], [7.0, 8.0]], dtype=np.float32)
+
+    wrapped = monitor.wrap(embed_new_vectors)
+    report, _ = await asyncio.gather(monitor.force_analysis(), wrapped())
+
+    assert report is not None
+    assert ticker_ran_while_analysis_was_running.is_set()
+    assert analysis_finished.is_set()
+    # The bounded deque evicts the in-flight old samples as new samples arrive.
+    # Successful completion must not then discard those newer samples.
+    assert monitor.current_sample_size == 2
+    np.testing.assert_array_equal(
+        np.asarray(list(monitor._query_buffer)),
+        np.array([[5.0, 6.0], [7.0, 8.0]], dtype=np.float32),
+    )
+
+@pytest.mark.asyncio
+async def test_cancelled_analysis_keeps_lock_until_worker_exits(tmp_path):
+    monitor = make_monitor(tmp_path, batch_size=2, max_buffer_size=4)
+    started = threading.Event()
+    release = threading.Event()
+
+    class BlockingAnalyser:
+        def analyse(self, reference, current):
+            started.set()
+            if not release.wait(timeout=3):
+                raise TimeoutError("test worker was not released")
+            return FakeReport()
+
+    monitor.analyser = BlockingAnalyser()
+    monitor.snapshot_manager.load_latest = lambda: np.ones((5, 2), dtype=np.float32)
+    monitor._query_buffer.extend(
+        [np.array([1.0, 2.0]), np.array([3.0, 4.0])]
+    )
+
+    analysis = asyncio.create_task(monitor.force_analysis())
+    assert await asyncio.to_thread(started.wait, 1.0)
+
+    analysis.cancel()
+    await asyncio.sleep(0)
+
+    # The caller is cancelled, but the worker still owns the analyser. A
+    # snapshot replacement must not enter the critical section yet.
+    lock_waiter = asyncio.create_task(monitor._analysis_lock.acquire())
+    await asyncio.sleep(0.02)
+    assert not lock_waiter.done()
+
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await analysis
+
+    await asyncio.wait_for(lock_waiter, timeout=1.0)
+    monitor._analysis_lock.release()
+    assert monitor.current_sample_size == 2

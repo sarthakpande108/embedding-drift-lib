@@ -5,6 +5,7 @@ Wraps any async embedding function and runs drift analysis in the background.
 No external services required — no Supabase, no alerts, no API keys.
 """
 
+import asyncio
 import functools
 import logging
 from asyncio import create_task, current_task
@@ -65,6 +66,8 @@ class DriftMonitor:
         self._snapshot_available: Optional[bool] = None
         self._analysis_task = None
         self._analysis_running = False
+        # Serialize baseline replacement with analysis while CPU-heavy work runs off-loop.
+        self._analysis_lock = asyncio.Lock()
         self._last_report: Optional[DriftReport] = None
 
     # ── Public API ─────────────────────────────────────────────────────────
@@ -144,43 +147,44 @@ class DriftMonitor:
         Returns:
             Snapshot ID (8-char hex)
         """
-        vectors = validate_snapshot_vectors(vectors)
+        async with self._analysis_lock:
+            vectors = validate_snapshot_vectors(vectors)
 
-        # Fit candidate state before publishing the new persistent baseline.
-        # A failed PCA or clustering fit must not deactivate a working snapshot
-        # or replace the in-memory projector/sampler.
-        candidate_projector = DriftProjector(n_components=self.config.pca_components)
-        candidate_projector.fit(vectors)
-        candidate_sampler = StratifiedReservoirSampler(
-            reservoir_size=self.config.reservoir_size,
-            n_clusters=self.config.n_clusters,
-        )
-        candidate_sampler.fit_clusters(vectors)
+            # Fit candidate state before publishing the new persistent baseline.
+            # A failed PCA or clustering fit must not deactivate a working snapshot
+            # or replace the in-memory projector/sampler.
+            candidate_projector = DriftProjector(n_components=self.config.pca_components)
+            candidate_projector.fit(vectors)
+            candidate_sampler = StratifiedReservoirSampler(
+                reservoir_size=self.config.reservoir_size,
+                n_clusters=self.config.n_clusters,
+            )
+            candidate_sampler.fit_clusters(vectors)
 
-        snapshot_id = self.snapshot_manager.create(vectors, label)
-        self.analyser.projector = candidate_projector
-        self.sampler = candidate_sampler
+            snapshot_id = self.snapshot_manager.create(vectors, label)
+            self.analyser.projector = candidate_projector
+            self.sampler = candidate_sampler
 
-        # Calls may have been captured before the first baseline existed.
-        # Discard samples that cannot be projected in the newly fitted space.
-        expected_dim = self.analyser.projector.reference_dim
-        compatible = [
-            sample for sample in self._query_buffer
-            if sample.ndim == 1
-            and sample.shape[0] == expected_dim
-            and np.isfinite(sample).all()
-        ]
-        dropped = len(self._query_buffer) - len(compatible)
-        if dropped:
-            self._invalid_query_vector_count += dropped
-            self._query_buffer.clear()
-            self._query_buffer.extend(compatible)
+            # Calls may have been captured before the first baseline existed.
+            # Discard samples that cannot be projected in the newly fitted space.
+            expected_dim = self.analyser.projector.reference_dim
+            compatible = [
+                sample for sample in self._query_buffer
+                if sample.ndim == 1
+                and sample.shape[0] == expected_dim
+                and np.isfinite(sample).all()
+            ]
+            dropped = len(self._query_buffer) - len(compatible)
+            if dropped:
+                self._invalid_query_vector_count += dropped
+                self._query_buffer.clear()
+                self._query_buffer.extend(compatible)
 
-        self._snapshot_available = True
-        if len(self._query_buffer) >= self.config.analysis_batch_size:
-            self._schedule_analysis()
-        logger.info(f"Snapshot created: {snapshot_id} ({len(vectors)} vectors, label='{label}')")
-        return snapshot_id
+            self._snapshot_available = True
+            if len(self._query_buffer) >= self.config.analysis_batch_size:
+                self._schedule_analysis()
+            logger.info(f"Snapshot created: {snapshot_id} ({len(vectors)} vectors, label='{label}')")
+            return snapshot_id
 
     async def force_analysis(self) -> Optional[DriftReport]:
         """Manually analyze one batch, even when it is smaller than analysis_batch_size."""
@@ -246,29 +250,60 @@ class DriftMonitor:
         self._analysis_running = True
         analysis_succeeded = False
         try:
-            reference = self.snapshot_manager.load_latest()
-            if reference is None:
-                self._snapshot_available = False
-                logger.warning("No reference snapshot. Call create_snapshot() first.")
-                return None
-            self._snapshot_available = True
+            async with self._analysis_lock:
+                reference = self.snapshot_manager.load_latest()
+                if reference is None:
+                    self._snapshot_available = False
+                    logger.warning("No reference snapshot. Call create_snapshot() first.")
+                    return None
+                self._snapshot_available = True
 
-            # Peek first and only remove after successful analysis. A failed analysis
-            # therefore remains retryable instead of silently discarding its sample.
-            current = np.asarray(list(self._query_buffer)[:batch_size], dtype=np.float32)
-            report = self.analyser.analyse(reference, current)
-            self.scheduler.update(report.mmd_score)
-            for _ in range(batch_size):
-                self._query_buffer.popleft()
-            self._last_report = report
-            analysis_succeeded = True
+                # Peek first and only remove after successful analysis. A failed analysis
+                # therefore remains retryable instead of silently discarding its sample.
+                batch_vectors = list(self._query_buffer)[:batch_size]
+                current = np.asarray(batch_vectors, dtype=np.float32)
+                # Cancelling an asyncio task does not stop its worker thread. Shield the
+                # thread task and keep this lock held until the worker has actually exited;
+                # otherwise create_snapshot() could replace the projector mid-analysis.
+                analysis_task = create_task(
+                    asyncio.to_thread(self.analyser.analyse, reference, current)
+                )
+                try:
+                    report = await asyncio.shield(analysis_task)
+                except asyncio.CancelledError:
+                    # A second cancellation must not release the lock while the thread
+                    # is still using the analyser. Drain cancellation until it finishes.
+                    while not analysis_task.done():
+                        try:
+                            await asyncio.shield(analysis_task)
+                        except asyncio.CancelledError:
+                            continue
+                        except Exception:
+                            break
+                    if analysis_task.done() and not analysis_task.cancelled():
+                        try:
+                            analysis_task.result()
+                        except Exception:
+                            logger.exception("Worker analysis failed while cancellation was pending.")
+                    raise
+                self.scheduler.update(report.mmd_score)
+                # New vectors may arrive while analysis runs in a worker thread.
+                # Remove only the exact objects included in this batch; fixed-count
+                # popleft() could otherwise discard newer vectors after deque eviction.
+                analysed_ids = {id(vector) for vector in batch_vectors}
+                self._query_buffer = deque(
+                    (vector for vector in self._query_buffer if id(vector) not in analysed_ids),
+                    maxlen=self.config.max_query_buffer_size,
+                )
+                self._last_report = report
+                analysis_succeeded = True
 
-            logger.info(
-                f"[{self.config.index_name}] drift={report.drift_type} "
-                f"mmd={report.mmd_score:.4f} p={report.mmd_p_value:.3f} "
-                f"coverage_gap={report.coverage_gap_rate:.2%}"
-            )
-            return report
+                logger.info(
+                    f"[{self.config.index_name}] drift={report.drift_type} "
+                    f"mmd={report.mmd_score:.4f} p={report.mmd_p_value:.3f} "
+                    f"coverage_gap={report.coverage_gap_rate:.2%}"
+                )
+                return report
 
         except Exception as e:
             logger.error(f"Analysis failed: {e}", exc_info=True)
