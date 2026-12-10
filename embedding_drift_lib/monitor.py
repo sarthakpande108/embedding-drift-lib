@@ -262,7 +262,30 @@ class DriftMonitor:
                 # therefore remains retryable instead of silently discarding its sample.
                 batch_vectors = list(self._query_buffer)[:batch_size]
                 current = np.asarray(batch_vectors, dtype=np.float32)
-                report = await asyncio.to_thread(self.analyser.analyse, reference, current)
+                # Cancelling an asyncio task does not stop its worker thread. Shield the
+                # thread task and keep this lock held until the worker has actually exited;
+                # otherwise create_snapshot() could replace the projector mid-analysis.
+                analysis_task = create_task(
+                    asyncio.to_thread(self.analyser.analyse, reference, current)
+                )
+                try:
+                    report = await asyncio.shield(analysis_task)
+                except asyncio.CancelledError:
+                    # A second cancellation must not release the lock while the thread
+                    # is still using the analyser. Drain cancellation until it finishes.
+                    while not analysis_task.done():
+                        try:
+                            await asyncio.shield(analysis_task)
+                        except asyncio.CancelledError:
+                            continue
+                        except Exception:
+                            break
+                    if analysis_task.done() and not analysis_task.cancelled():
+                        try:
+                            analysis_task.result()
+                        except Exception:
+                            logger.exception("Worker analysis failed while cancellation was pending.")
+                    raise
                 self.scheduler.update(report.mmd_score)
                 # New vectors may arrive while analysis runs in a worker thread.
                 # Remove only the exact objects included in this batch; fixed-count
