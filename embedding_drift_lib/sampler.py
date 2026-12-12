@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import math
 import random
 from collections import defaultdict
+from numbers import Real
 
 import numpy as np
 
@@ -134,16 +136,34 @@ class AdaptiveSamplingScheduler:
         elevated_rate: float = 0.30,
         mmd_warning_threshold: float = 0.04,
     ):
-        assert 0.0 <= baseline_rate <= 1.0
-        assert 0.0 <= elevated_rate <= 1.0
-        self.baseline_rate = baseline_rate
-        self.elevated_rate = elevated_rate
-        self.threshold = mmd_warning_threshold
-        self.current_rate = baseline_rate
+        for name, value in (
+            ("baseline_rate", baseline_rate),
+            ("elevated_rate", elevated_rate),
+            ("mmd_warning_threshold", mmd_warning_threshold),
+        ):
+            if isinstance(value, bool) or not isinstance(value, Real) or not math.isfinite(value):
+                raise ValueError(f"{name} must be a finite number")
+        if not 0.0 <= baseline_rate <= 1.0:
+            raise ValueError("baseline_rate must be in [0, 1]")
+        if not 0.0 <= elevated_rate <= 1.0:
+            raise ValueError("elevated_rate must be in [0, 1]")
+        if elevated_rate < baseline_rate:
+            raise ValueError("elevated_rate must be greater than or equal to baseline_rate")
+        if mmd_warning_threshold < 0.0:
+            raise ValueError("mmd_warning_threshold must be non-negative")
+
+        self.baseline_rate = float(baseline_rate)
+        self.elevated_rate = float(elevated_rate)
+        self.threshold = float(mmd_warning_threshold)
+        self.current_rate = self.baseline_rate
         self._recent: list[float] = []
 
     def update(self, latest_mmd: float) -> None:
-        self._recent.append(latest_mmd)
+        if isinstance(latest_mmd, bool) or not isinstance(latest_mmd, Real) or not math.isfinite(latest_mmd):
+            raise ValueError("latest_mmd must be a finite number")
+        if latest_mmd < 0.0:
+            raise ValueError("latest_mmd must be non-negative")
+        self._recent.append(float(latest_mmd))
         if len(self._recent) > 10:
             self._recent.pop(0)
         avg = sum(self._recent) / len(self._recent)
