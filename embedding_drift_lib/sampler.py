@@ -147,13 +147,13 @@ class AdaptiveSamplingScheduler:
             raise ValueError("baseline_rate must be in [0, 1]")
         if not 0.0 <= elevated_rate <= 1.0:
             raise ValueError("elevated_rate must be in [0, 1]")
-        if elevated_rate < baseline_rate:
-            raise ValueError("elevated_rate must be greater than or equal to baseline_rate")
         if mmd_warning_threshold < 0.0:
             raise ValueError("mmd_warning_threshold must be non-negative")
 
         self.baseline_rate = float(baseline_rate)
-        self.elevated_rate = float(elevated_rate)
+        # Baseline is the minimum sampling rate and takes precedence if it
+        # exceeds the configured elevated target.
+        self.elevated_rate = max(float(elevated_rate), self.baseline_rate)
         self.threshold = float(mmd_warning_threshold)
         self.current_rate = self.baseline_rate
         self._recent: list[float] = []

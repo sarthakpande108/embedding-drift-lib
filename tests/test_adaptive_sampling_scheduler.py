@@ -12,7 +12,6 @@ from embedding_drift_lib.sampler import AdaptiveSamplingScheduler
         {"baseline_rate": 1.1},
         {"elevated_rate": -0.1},
         {"elevated_rate": 1.1},
-        {"baseline_rate": 0.4, "elevated_rate": 0.3},
         {"baseline_rate": float("nan")},
         {"elevated_rate": float("inf")},
         {"mmd_warning_threshold": float("nan")},
@@ -54,3 +53,16 @@ def test_scheduler_rejects_non_finite_observation_without_poisoning_recent_windo
     with pytest.raises(ValueError, match="finite"):
         scheduler.update(float("nan"))
     assert scheduler._recent == [0.01]
+
+
+def test_baseline_rate_above_elevated_target_remains_the_sampling_floor():
+    scheduler = AdaptiveSamplingScheduler(
+        baseline_rate=1.0,
+        elevated_rate=0.3,
+        mmd_warning_threshold=0.02,
+    )
+    assert scheduler.elevated_rate == 1.0
+    scheduler.update(0.5)
+    assert scheduler.current_rate == 1.0
+    scheduler.update(0.0)
+    assert scheduler.current_rate == 1.0
