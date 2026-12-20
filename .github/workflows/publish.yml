@@ -17,6 +17,10 @@ jobs:
     steps:
     - name: Checkout code
       uses: actions/checkout@v4
+      with:
+        # A release must be built from its immutable tag, never whatever main
+        # happens to contain when the release event is processed.
+        ref: ${{ github.event.release.tag_name }}
 
     - name: Set up Python
       uses: actions/setup-python@v5
@@ -28,10 +32,37 @@ jobs:
         python3 -m
         pip install
         build
+        twine
         --user
+
+    - name: Verify release tag matches package version
+      env:
+        RELEASE_TAG: ${{ github.event.release.tag_name }}
+      run: |
+        python3 - <<'PY'
+        import os
+        import re
+        from pathlib import Path
+
+        project = Path("pyproject.toml").read_text(encoding="utf-8")
+        match = re.search(r'^version\s*=\s*"([^"\n]+)"\s*$', project, re.MULTILINE)
+        if match is None:
+            raise SystemExit("Could not read [project].version from pyproject.toml")
+
+        expected_tag = f"v{match.group(1)}"
+        actual_tag = os.environ["RELEASE_TAG"]
+        if actual_tag != expected_tag:
+            raise SystemExit(
+                f"Release tag {actual_tag!r} does not match package version; "
+                f"expected {expected_tag!r}."
+            )
+        PY
 
     - name: Build a binary wheel and a source tarball
       run: python3 -m build
+
+    - name: Validate distribution metadata
+      run: python3 -m twine check dist/*
 
     - name: Publish distribution 📦 to PyPI
       uses: pypa/gh-action-pypi-publish@release/v1
