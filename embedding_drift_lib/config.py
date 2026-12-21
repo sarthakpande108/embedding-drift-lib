@@ -77,6 +77,17 @@ class DriftConfig:
         if not 0.0 < alpha < 1.0:
             raise ValueError("significance_alpha must be between 0 and 1 (exclusive)")
 
+        # Plus-one Monte Carlo p-values cannot be smaller than 1 / (B + 1).
+        # Because significance uses the strict p < alpha rule, alpha at or
+        # below that floor can never produce a significant result.
+        minimum_attainable_p = 1.0 / (self.n_permutations + 1)
+        if alpha <= minimum_attainable_p:
+            raise ValueError(
+                "significance_alpha must exceed the minimum attainable "
+                f"permutation p-value ({minimum_attainable_p:.8g}) for "
+                f"n_permutations={self.n_permutations}"
+            )
+
         thresholds = (
             ("mmd_mild_threshold", self.mmd_mild_threshold),
             ("mmd_significant_threshold", self.mmd_significant_threshold),

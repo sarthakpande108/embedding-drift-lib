@@ -98,3 +98,14 @@ def test_config_accepts_valid_boundary_rates_and_ordered_thresholds():
     assert config.sample_rate == 0.0
     assert config.elevated_sample_rate == 1.0
     assert config.significance_alpha == 0.01
+
+
+def test_config_rejects_significance_alpha_at_permutation_resolution_floor():
+    # Plus-one correction makes 1 / (B + 1) the smallest attainable p-value.
+    with pytest.raises(ValueError, match="minimum attainable permutation p-value"):
+        DriftConfig(n_permutations=199, significance_alpha=0.005)
+
+
+def test_config_accepts_alpha_above_permutation_resolution_floor():
+    config = DriftConfig(n_permutations=199, significance_alpha=0.0050001)
+    assert config.significance_alpha == pytest.approx(0.0050001)

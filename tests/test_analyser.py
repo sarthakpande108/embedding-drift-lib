@@ -15,7 +15,7 @@ def test_mmd_score_is_symmetric_when_reference_and_current_are_swapped():
     config = DriftConfig(
         index_name="pooled-pca-regression",
         pca_components=1,
-        n_permutations=19,
+        n_permutations=20,
     )
 
     forward = DriftAnalyser(config).analyse(reference, current)
