@@ -84,6 +84,23 @@ def test_permutation_test_precomputes_one_pooled_kernel_and_matches_reference(mo
     assert result["null_mmd_p95"] == round(float(np.percentile(expected_null, 95)), 6)
 
 
+@pytest.mark.parametrize("alpha", [0.05, 0.049])
+def test_significance_rejects_unattainable_alpha(alpha):
+    samples = np.ones((4, 2))
+    # With 19 permutations the smallest plus-one p-value is exactly 0.05.
+    with pytest.raises(ValueError, match="minimum attainable permutation p-value"):
+        mmd.is_drift_significant(samples, samples, n_permutations=19, alpha=alpha)
+
+
+def test_significance_accepts_alpha_just_above_permutation_resolution():
+    samples = np.ones((4, 2))
+    result = mmd.is_drift_significant(
+        samples, samples, n_permutations=19, alpha=0.050001
+    )
+    assert result["p_value"] == 1.0
+    assert result["is_significant"] is False
+
+
 def test_permutation_p_value_uses_plus_one_correction_and_is_reproducible():
     rng = np.random.default_rng(15)
     reference = rng.normal(size=(40, 4))
