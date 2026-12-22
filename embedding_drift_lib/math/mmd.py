@@ -154,6 +154,16 @@ def is_drift_significant(
         raise ValueError("alpha must be between 0 and 1 (exclusive)") from None
     if not np.isfinite(alpha) or not 0 < alpha < 1:
         raise ValueError("alpha must be between 0 and 1 (exclusive)")
+    # The plus-one Monte Carlo estimate has a hard lower bound of 1/(B+1).
+    # Since rejection uses p < alpha, alpha must be strictly above that bound;
+    # enforce this here as well as in DriftConfig so direct callers cannot
+    # silently request a significance level the test can never attain.
+    minimum_attainable_p = 1.0 / (n_permutations + 1)
+    if alpha <= minimum_attainable_p:
+        raise ValueError(
+            "alpha must exceed the minimum attainable permutation p-value "
+            f"({minimum_attainable_p:.8g}) for n_permutations={n_permutations}"
+        )
     if random_state is not None and (
         isinstance(random_state, (bool, np.bool_))
         or not isinstance(random_state, (int, np.integer))
