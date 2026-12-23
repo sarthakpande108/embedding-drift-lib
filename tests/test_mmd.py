@@ -71,6 +71,7 @@ def test_permutation_test_precomputes_one_pooled_kernel_and_matches_reference(mo
         reference,
         current,
         n_permutations=n_permutations,
+        alpha=0.06,  # 1/18 < 0.06, so the configured test can attain significance.
         random_state=random_state,
     )
 
@@ -107,7 +108,7 @@ def test_permutation_p_value_uses_plus_one_correction_and_is_reproducible():
     current = rng.normal(2.5, size=(40, 4))
 
     first = mmd.is_drift_significant(
-        reference, current, n_permutations=19, random_state=123
+        reference, current, n_permutations=19, alpha=0.051, random_state=123
     )
     second = mmd.is_drift_significant(
         reference, current, n_permutations=19, random_state=123
@@ -122,7 +123,7 @@ def test_constant_vectors_have_a_finite_bandwidth_and_score():
     samples = np.ones((8, 3))
 
     assert mmd.compute_mmd(samples, samples) == 0.0
-    result = mmd.is_drift_significant(samples, samples, n_permutations=9)
+    result = mmd.is_drift_significant(samples, samples, n_permutations=9, alpha=0.11)
     assert result["p_value"] == 1.0
     assert result["is_significant"] is False
 
