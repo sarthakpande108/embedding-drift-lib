@@ -111,7 +111,7 @@ def test_permutation_p_value_uses_plus_one_correction_and_is_reproducible():
         reference, current, n_permutations=19, alpha=0.051, random_state=123
     )
     second = mmd.is_drift_significant(
-        reference, current, n_permutations=19, random_state=123
+        reference, current, n_permutations=19, alpha=0.051, random_state=123
     )
 
     assert first == second
