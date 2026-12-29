@@ -1,3 +1,5 @@
+import random
+
 import numpy as np
 import pytest
 
@@ -162,3 +164,24 @@ def test_add_rejects_wrong_dimension_and_non_finite_values():
         sampler.add(np.array([0.0]))
     with pytest.raises(ValueError, match="finite"):
         sampler.add(np.array([0.0, np.nan]))
+
+
+def test_refitting_resets_reservoir_rng_to_configured_seed(monkeypatch):
+    import sklearn.cluster
+
+    class FakeMiniBatchKMeans:
+        def __init__(self, n_clusters, **kwargs):
+            pass
+
+        def fit(self, vectors):
+            return self
+
+    monkeypatch.setattr(sklearn.cluster, "MiniBatchKMeans", FakeMiniBatchKMeans)
+    sampler = StratifiedReservoirSampler(
+        reservoir_size=4, n_clusters=2, random_state=17
+    )
+    sampler._rng.randrange(100)
+    sampler.fit_clusters(np.array([[0.0], [1.0]]))
+
+    expected_rng = random.Random(17)
+    assert sampler._rng.randrange(100) == expected_rng.randrange(100)
