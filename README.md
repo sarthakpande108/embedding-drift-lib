@@ -1,8 +1,29 @@
 # embedding-drift-lib
 
+[![Python tests](https://github.com/sarthakpande108/embedding-drift-lib/actions/workflows/tests.yml/badge.svg)](https://github.com/sarthakpande108/embedding-drift-lib/actions/workflows/tests.yml)
+[![PyPI version](https://img.shields.io/pypi/v/embedding-drift-lib)](https://pypi.org/project/embedding-drift-lib/)
+[![Python versions](https://img.shields.io/pypi/pyversions/embedding-drift-lib)](https://pypi.org/project/embedding-drift-lib/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 **Detect when your RAG vector index silently drifts from reality.**
 
-Python library with three runtime dependencies: `numpy`, `scikit-learn`, and `scipy`. It requires no hosted service, API key, or database.
+A Python library for monitoring changes between a reference embedding distribution and live query embeddings. It combines distribution-level statistics, semantic coverage signals and bounded background sampling to help RAG teams investigate model changes, query shifts and stale corpora.
+
+No hosted monitoring service, API key or database is required. The library's runtime dependencies are NumPy, scikit-learn and SciPy.
+
+## Why use it?
+
+Embedding pipelines can degrade without throwing errors. A model update, changing user questions or an aging knowledge base can shift the vectors your retrieval system sees.
+
+This library helps you:
+
+- Compare a reference snapshot with current query embeddings.
+- Detect distribution changes using Maximum Mean Discrepancy (MMD).
+- Inspect per-dimension Wasserstein movement after projection.
+- Identify query coverage gaps that a distribution metric alone may miss.
+- Sample embedding traffic with bounded memory and adaptive sampling.
+- Run analysis asynchronously without changing the response returned by the wrapped embedding provider.
+- Persist a fitted projector in a versioned NumPy archive without enabling pickle by default.
 
 ## Install
 
@@ -10,130 +31,155 @@ Python library with three runtime dependencies: `numpy`, `scikit-learn`, and `sc
 pip install embedding-drift-lib
 ```
 
-## Quick Start
+## Quick start
 
 ```python
-from embedding_drift_lib import DriftAnalyser, DriftConfig
 import numpy as np
+from embedding_drift_lib import DriftAnalyser, DriftConfig
 
-config   = DriftConfig(index_name="my-rag")
-analyser = DriftAnalyser(config)
+# Each array contains embedding vectors with the same dimension.
+reference_vectors = np.random.default_rng(7).normal(size=(500, 384))
+current_vectors = np.random.default_rng(8).normal(size=(500, 384))
 
-# Pass your index vectors and recent query vectors
+analyser = DriftAnalyser(DriftConfig(index_name="support-rag"))
 report = analyser.analyse(reference_vectors, current_vectors)
 
-print(report.drift_type)       # "none" | "mild" | "significant" | "severe"
-print(report.mmd_score)        # 0.0 = identical, > 0.20 = severe drift
-print(report.primary_cause)    # "model_drift" | "query_shift" | "data_staleness"
-print(report.recommendation)   # human-readable action to take
+print(report.drift_type)       # none | mild | significant | severe
+print(report.mmd_score)
+print(report.primary_cause)    # model_drift | query_shift | data_staleness
+print(report.recommendation)
 ```
 
-## Wrap Your Embedding Function (Zero-Touch Monitoring)
+The example uses synthetic vectors for illustration. For production monitoring, build a representative baseline from your index and compare it with appropriately sampled live query embeddings.
+
+## Monitor an embedding call
+
+`DriftMonitor` can wrap an async embedding function and collect sampled vectors in the background.
 
 ```python
 from embedding_drift_lib import DriftMonitor, DriftConfig
 from openai import AsyncOpenAI
 
-client  = AsyncOpenAI()
-monitor = DriftMonitor(DriftConfig(index_name="my-rag"))
+client = AsyncOpenAI()
+monitor = DriftMonitor(DriftConfig(index_name="support-rag"))
 
-# Create baseline from your existing index (run once)
+# Create a baseline snapshot from your existing index vectors.
 await monitor.create_snapshot(index_vectors, label="v1-baseline")
 
-# Wrap your embed call — your RAG code does not change
+# Wrap the embedding call.
 embed = monitor.wrap(client.embeddings.create)
 
-# Use normally — drift analysis runs in the background automatically
-response = await embed(model="text-embedding-3-small", input=["user query"])
+# Continue using the embedding call as usual.
+response = await embed(
+    model="text-embedding-3-small",
+    input=["How do I reset my password?"],
+)
 
-# Check anytime
 report = monitor.last_report
 ```
 
-## What It Detects
+Install and configure your embedding provider SDK separately. The wrapper is best-effort: it returns the provider response unchanged even when auxiliary monitoring fails.
 
-| Drift Type | Signal | Example |
+## What it detects
+
+| Signal | What it can indicate | Example |
 |---|---|---|
-| **Model drift** | High MMD + concentrated Wasserstein | OpenAI silently updates model weights |
-| **Query shift** | High coverage gap + low MMD | Users ask about a new topic your corpus never covered |
-| **Data staleness** | High MMD + diffuse Wasserstein | Corpus ages relative to current user queries |
+| MMD + concentrated Wasserstein movement | Possible model drift | Embedding model behavior changes |
+| Coverage gap with low MMD | Possible query shift | Users ask about topics missing from the index |
+| MMD + diffuse Wasserstein movement | Possible data staleness | The corpus no longer represents current information |
+
+These are diagnostic heuristics, not guaranteed root-cause attribution. Validate alerts against your corpus, model versions and real retrieval outcomes.
+
+## How it works
+
+```text
+RAG application
+  query -> embedding -> vector search -> LLM -> answer
+     |
+     v
+DriftMonitor
+  - samples embedding vectors
+  - keeps a bounded recent-query buffer
+  - coalesces background analysis triggers
+     |
+     v
+DriftAnalyser
+  - PCA projection
+  - MMD distribution comparison
+  - per-dimension Wasserstein diagnostics
+  - query coverage gap
+  - permutation significance test
+     |
+     v
+DriftReport
+  - drift severity
+  - likely diagnostic category
+  - recommended investigation
+```
 
 ## Configuration
 
 ```python
+from embedding_drift_lib import DriftConfig
+
 config = DriftConfig(
-    index_name                   = "my-rag",
-    pca_components               = 50,      # reduce embedding dims before MMD
-    n_permutations               = 200,     # permutation test iterations
-    sample_rate                  = 0.05,    # sample 5% of queries (default)
-    elevated_sample_rate         = 0.30,    # 30% when drift suspected
-    analysis_batch_size          = 200,     # analyse every N queries
-    max_query_buffer_size        = 2000,    # bounded recent-query window
-    mmd_mild_threshold           = 0.02,
-    mmd_significant_threshold    = 0.08,
-    mmd_severe_threshold         = 0.20,
-    coverage_gap_alert_threshold = 0.15,    # alert when 15%+ queries uncovered
-    snapshot_dir                 = "./snapshots",
+    index_name="support-rag",
+    pca_components=50,
+    n_permutations=200,
+    sample_rate=0.05,
+    elevated_sample_rate=0.30,
+    analysis_batch_size=200,
+    max_query_buffer_size=2000,
+    mmd_mild_threshold=0.02,
+    mmd_significant_threshold=0.08,
+    mmd_severe_threshold=0.20,
+    coverage_gap_alert_threshold=0.15,
+    snapshot_dir="./snapshots",
+    random_state=42,
 )
 ```
 
-The monitor retains only the most recent `max_query_buffer_size` sampled vectors. When the buffer is full, the oldest vectors are evicted; `monitor.dropped_query_vector_count` exposes the cumulative number of evictions. This keeps memory bounded if a baseline has not yet been created or analysis repeatedly fails. Background triggers are coalesced, and missing baselines do not cause repeated analysis tasks. `force_analysis()` can analyze a partial batch, and failed analyses leave their batch buffered for retry until normal oldest-first eviction is needed. The wrapper is best-effort: it returns the provider response unchanged even when monitoring fails. Sampled vectors that are malformed, non-finite, empty, or incompatible with the fitted baseline dimension are skipped and counted by `monitor.invalid_query_vector_count`; vectors captured before the first baseline is created are checked against that baseline and incompatible ones are discarded. Failures in the auxiliary stratified sampler are counted by `monitor.sampler_error_count` without interrupting the embedding call; unexpected capture failures are logged and counted by `monitor.capture_error_count`.
+The values above illustrate the configuration surface; thresholds should be validated against representative data for your application. Set `sample_rate=1.0` when testing with small batches so every returned embedding vector is eligible for capture.
 
-> [!TIP]
-> **Tip for Local Testing:** By default, the library only monitors 5% of queries (`sample_rate = 0.05`) to protect production performance. If you are testing the library locally with a small dataset or manual queries, set `sample_rate = 1.0` in your `DriftConfig` to ensure 100% of your test queries are captured! Sampling is decided independently for each embedding vector returned by the wrapped call, including batched responses; it is not an all-or-none decision per API request.
+The sampler supports reproducible seeded cluster initialization. When a baseline is missing or analysis fails, the recent-query buffer remains bounded; oldest samples are evicted only when capacity is reached. Inspect `dropped_query_vector_count`, `invalid_query_vector_count`, `sampler_error_count` and `capture_error_count` to understand skipped or dropped data.
 
-## How It Works
+## Projector persistence and safety
 
-```
-Your RAG App
-    |
-    | query -> embed() -> vector search -> LLM -> answer
-    v
-DriftMonitor wrapper (transparent)
-    |
-    +-- Samples 5% of embedding calls (adaptive: 30% when drift suspected)
-    |
-    +-- Every 200 samples, runs DriftAnalyser:
-    |       1. PCA projection      1536-dim -> 50-dim
-    |       2. MMD^2               primary drift metric
-    |       3. Wasserstein         which semantic directions shifted
-    |       4. Coverage gap        query shift detection
-    |       5. Permutation test    200 shuffles, p < 0.05
-    |
-    +-- Classifies: none / mild / significant / severe
-    +-- Diagnoses:  model_drift / query_shift / data_staleness
-    +-- Returns DriftReport
-```
+`DriftProjector.save()` writes a versioned NumPy archive containing numeric PCA arrays and JSON metadata. `DriftProjector.load()` uses `allow_pickle=False`, so loading a projector does not execute Python objects.
 
-## Projector persistence
+Legacy pickle files from earlier versions can be migrated with `DriftProjector.load(path, allow_unsafe_pickle=True)` followed by `save()` to a new archive. Pickle loading can execute arbitrary code; use that opt-in only for files from a trusted source.
 
-`DriftProjector.save()` writes a versioned NumPy archive containing numeric PCA arrays and JSON metadata. `DriftProjector.load()` uses `allow_pickle=False`, so loading a projector does not execute Python objects. Legacy pickle files created by earlier versions can be migrated with `DriftProjector.load(path, allow_unsafe_pickle=True)` followed by `save()` to a new archive. Pickle loading can execute arbitrary code; use that opt-in only for files from a trusted source.
+## Statistical approach
 
-## The Math
+- **MMD:** non-parametric distribution comparison using an RBF kernel and median-heuristic bandwidth.
+- **Wasserstein distance:** per projected dimension; concentration helps distinguish localized from diffuse movement.
+- **Coverage gap:** fraction of query vectors whose best cosine similarity to an indexed document is below the configured threshold.
+- **Permutation test:** estimates a null distribution by shuffling sample labels. Statistical significance depends on the selected permutation count and test configuration.
 
-**MMD (Maximum Mean Discrepancy)** — non-parametric test measuring distance between two distributions without assuming any shape. Uses RBF kernel with median heuristic bandwidth.
-
-**Wasserstein distance** — computed per PCA dimension. Concentration ratio (max/mean) distinguishes sudden model swap (high concentration) from gradual data staleness (diffuse).
-
-**Coverage gap** — fraction of queries whose best cosine similarity to any index document falls below threshold. Catches query shift that MMD misses.
-
-**Permutation test** — 200 label shuffles build a null distribution. Observed MMD must exceed the 95th percentile of the null to be reported as statistically significant.
+A drift alert is evidence to investigate, not proof that retrieval quality has declined. Pair monitoring with retrieval-quality metrics, labeled evaluations and human review.
 
 ## Benchmarks
 
-Run the reproducible synthetic benchmark locally:
+Run the reproducible synthetic benchmark:
 
 ```bash
 python benchmarks/benchmark_synthetic.py
 ```
 
-The benchmark reports the false-positive rate on same-distribution samples, detection rate on a controlled mean-shift alternative, balanced accuracy, and median end-to-end analysis time. Results are generated on the executing machine because latency depends on CPU, BLAS, Python, and dependency versions; the pull-request benchmark workflow publishes the measured table in its Actions summary rather than embedding hardware-specific numbers as universal claims.
+It reports false-positive rate on same-distribution samples, detection rate on a controlled mean-shift alternative, balanced accuracy and median analysis time. Runtime depends on hardware, BLAS, Python and dependency versions; benchmark results should be interpreted in that context.
 
-| Synthetic case | Statistical measure | Runtime |
-|---|---|---|
-| Same distribution (null) | False-positive rate | Median analysis time, measured per run |
-| Mean shift (+1.0 standard deviation) | Detection rate | Median analysis time, measured per run |
-| Combined | Balanced accuracy | Reported by benchmark script |
+## Development
+
+```bash
+python -m pip install -e ".[dev]"
+pytest
+```
+
+Please include deterministic tests for statistical behavior, sampling, failure handling and supported Python versions with pull requests.
+
+## Contributing
+
+Issues and pull requests are welcome. Contributions that improve statistical validity, reproducibility, bounded resource use, concurrency safety, documentation and real-world evaluation are especially useful.
 
 ## Author
 
