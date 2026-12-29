@@ -68,6 +68,9 @@ class StratifiedReservoirSampler:
             n_init="auto",
         )
         self.cluster_model.fit(vectors)
+        # Re-fitting starts a fresh seeded sampling run as well as a fresh
+        # cluster model, so identical input and seed reproduce the same sample.
+        self._rng = random.Random(self.random_state)
 
         base_quota, remainder = divmod(self.reservoir_size, actual_clusters)
         self._quotas = {
