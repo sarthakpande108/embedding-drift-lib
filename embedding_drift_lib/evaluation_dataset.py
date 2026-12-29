@@ -7,15 +7,17 @@ from typing import Any
 
 import numpy as np
 
-from embedding_drift_lib.evaluation import retrieval_metrics
-
 
 def load_labeled_jsonl(path: str | Path) -> list[dict[str, Any]]:
-    """Load one query per JSONL row.
+    """Load one query per JSONL row with full qrels and retrieved candidates.
 
-    Required row shape:
-      {"query_id": "...", "query_embedding": [...],
-       "candidates": [{"doc_id": "...", "embedding": [...], "relevance": 0|1|2}]}
+    Required row:
+      {"query_id":"...", "query_embedding":[...],
+       "relevance_judgments":{"doc-a":2,"doc-b":1},
+       "candidates":[{"doc_id":"doc-a","embedding":[...]}, ...]}
+
+    relevance_judgments must contain every known relevant document for the
+    query, not only documents returned by the retriever.
     """
     rows: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
@@ -36,11 +38,25 @@ def load_labeled_jsonl(path: str | Path) -> list[dict[str, Any]]:
                 raise ValueError(f"{path}:{line_number}: duplicate query_id {query_id!r}")
             seen_ids.add(query_id)
             query = _vector(row.get("query_embedding"), f"{path}:{line_number}: query_embedding")
+
+            qrels = row.get("relevance_judgments")
+            if not isinstance(qrels, dict):
+                raise ValueError(f"{path}:{line_number}: relevance_judgments must be a doc_id-to-score object")
+            normalized_qrels: dict[str, float] = {}
+            for doc_id, score in qrels.items():
+                if not isinstance(doc_id, str) or not doc_id.strip():
+                    raise ValueError(f"{path}:{line_number}: qrel document IDs must be non-empty strings")
+                if isinstance(score, bool) or not isinstance(score, (int, float)) or not np.isfinite(score) or score < 0:
+                    raise ValueError(f"{path}:{line_number}: qrel scores must be finite non-negative numbers")
+                if score > 0:
+                    normalized_qrels[doc_id] = float(score)
+
             candidates = row.get("candidates")
             if not isinstance(candidates, list) or not candidates:
                 raise ValueError(f"{path}:{line_number}: candidates must be a non-empty list")
             doc_ids: set[str] = set()
-            candidate_vectors, relevance = [], []
+            candidate_vectors = []
+            ordered_doc_ids = []
             for candidate_index, candidate in enumerate(candidates):
                 label = f"{path}:{line_number}: candidates[{candidate_index}]"
                 if not isinstance(candidate, dict):
@@ -54,17 +70,14 @@ def load_labeled_jsonl(path: str | Path) -> list[dict[str, Any]]:
                 vector = _vector(candidate.get("embedding"), f"{label}.embedding")
                 if vector.shape != query.shape:
                     raise ValueError(f"{label}: embedding dimension does not match query")
-                score = candidate.get("relevance")
-                if isinstance(score, bool) or not isinstance(score, (int, float)) or not np.isfinite(score) or score < 0:
-                    raise ValueError(f"{label}.relevance must be a finite non-negative number")
                 candidate_vectors.append(vector)
-                relevance.append(float(score))
+                ordered_doc_ids.append(doc_id)
             rows.append({
                 "query_id": query_id,
                 "query_embedding": query,
-                "doc_ids": [candidate["doc_id"] for candidate in candidates],
+                "doc_ids": ordered_doc_ids,
                 "candidate_embeddings": np.vstack(candidate_vectors),
-                "relevance": np.asarray(relevance, dtype=float),
+                "relevance_judgments": normalized_qrels,
             })
     if not rows:
         raise ValueError(f"{path}: dataset contains no query rows")
@@ -81,10 +94,26 @@ def _vector(value: Any, label: str) -> np.ndarray:
     return vector
 
 
+def _rank_metrics(ranked_doc_ids: list[str], qrels: dict[str, float], k: int) -> dict[str, float]:
+    ranked = ranked_doc_ids[:k]
+    relevant_total = len(qrels)
+    hits = [qrels.get(doc_id, 0.0) for doc_id in ranked]
+    recall = sum(score > 0 for score in hits) / relevant_total if relevant_total else 0.0
+    reciprocal_rank = next((1.0 / (index + 1) for index, score in enumerate(hits) if score > 0), 0.0)
+    discounts = 1.0 / np.log2(np.arange(len(ranked), dtype=float) + 2.0)
+    dcg = float(np.sum((np.power(2.0, np.asarray(hits)) - 1.0) * discounts))
+    ideal = sorted(qrels.values(), reverse=True)[:k]
+    ideal_discounts = 1.0 / np.log2(np.arange(len(ideal), dtype=float) + 2.0)
+    idcg = float(np.sum((np.power(2.0, np.asarray(ideal)) - 1.0) * ideal_discounts))
+    return {"recall": recall, "mrr": reciprocal_rank, "ndcg": dcg / idcg if idcg else 0.0}
+
+
 def evaluate_labeled_jsonl(path: str | Path, *, k: int = 5) -> dict[str, Any]:
-    """Evaluate cosine-ranked candidates against human relevance labels."""
+    """Evaluate cosine-ranked candidates against complete per-query qrels."""
+    if isinstance(k, bool) or not isinstance(k, int) or k < 1:
+        raise ValueError("k must be a positive integer")
     rows = load_labeled_jsonl(path)
-    score_rows, relevance_rows = [], []
+    per_query = []
     for row in rows:
         query = row["query_embedding"]
         documents = row["candidate_embeddings"]
@@ -93,22 +122,19 @@ def evaluate_labeled_jsonl(path: str | Path, *, k: int = 5) -> dict[str, Any]:
         if query_norm == 0 or np.any(document_norms == 0):
             raise ValueError(f"query {row['query_id']!r}: cosine similarity is undefined for zero vectors")
         scores = (documents @ query) / (document_norms * query_norm)
-        score_rows.append(scores)
-        relevance_rows.append(row["relevance"])
+        order = np.argsort(-scores, kind="stable")
+        ranked_doc_ids = [row["doc_ids"][int(index)] for index in order]
+        per_query.append(_rank_metrics(ranked_doc_ids, row["relevance_judgments"], k))
 
-    # Candidate counts can vary by query; evaluate each row independently and macro-average.
-    per_query = [
-        retrieval_metrics(scores.reshape(1, -1), relevance.reshape(1, -1), k=k)
-        for scores, relevance in zip(score_rows, relevance_rows)
-    ]
-    metric_keys = [f"recall@{k}", f"mrr@{k}", f"ndcg@{k}"]
+    metric_names = {"recall": f"recall@{k}", "mrr": f"mrr@{k}", "ndcg": f"ndcg@{k}"}
     return {
         "queries": len(rows),
         "k": k,
-        "metrics": {key: float(np.mean([item[key] for item in per_query])) for key in metric_keys},
-        "queries_without_relevant_documents": sum(
-            item["queries_without_relevant_documents"] for item in per_query
-        ),
+        "metrics": {
+            output_name: float(np.mean([item[input_name] for item in per_query]))
+            for input_name, output_name in metric_names.items()
+        },
+        "queries_without_relevant_documents": sum(not row["relevance_judgments"] for row in rows),
     }
 
 
@@ -118,23 +144,19 @@ def compare_labeled_jsonl(
     *,
     k: int = 5,
 ) -> dict[str, Any]:
-    """Compare two embedding snapshots over identical queries/candidates/qrels."""
+    """Compare snapshots on identical queries, full qrels and candidate pools."""
     baseline_rows = load_labeled_jsonl(baseline_path)
     current_rows = load_labeled_jsonl(current_path)
     baseline_by_id = {row["query_id"]: row for row in baseline_rows}
     current_by_id = {row["query_id"]: row for row in current_rows}
     if baseline_by_id.keys() != current_by_id.keys():
         raise ValueError("baseline and current datasets must contain identical query_id values")
-
-    # Align by query ID and document ID; never silently compare different qrels or pools.
-    aligned_current = []
     for query_id, baseline in baseline_by_id.items():
         current = current_by_id[query_id]
         if baseline["doc_ids"] != current["doc_ids"]:
             raise ValueError(f"query {query_id!r}: candidate doc_id order differs")
-        if not np.array_equal(baseline["relevance"], current["relevance"]):
-            raise ValueError(f"query {query_id!r}: relevance labels differ")
-        aligned_current.append(current)
+        if baseline["relevance_judgments"] != current["relevance_judgments"]:
+            raise ValueError(f"query {query_id!r}: relevance judgments differ")
 
     baseline_result = evaluate_labeled_jsonl(baseline_path, k=k)
     current_result = evaluate_labeled_jsonl(current_path, k=k)

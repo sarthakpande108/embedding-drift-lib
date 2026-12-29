@@ -14,49 +14,53 @@ def _write(path, rows):
 
 
 def _rows(current=False):
-    # Two-dimensional toy embeddings with explicit, query-level relevance judgments.
     return [
         {
             "query_id": "q-1",
             "query_embedding": [1.0, 0.0],
+            "relevance_judgments": {"d-relevant": 2, "d-missed": 1},
             "candidates": [
-                {"doc_id": "d-relevant", "embedding": [0.9, 0.1] if not current else [0.0, 1.0], "relevance": 2},
-                {"doc_id": "d-other", "embedding": [0.0, 1.0] if not current else [1.0, 0.0], "relevance": 0},
+                {"doc_id": "d-relevant", "embedding": [0.9, 0.1] if not current else [0.0, 1.0]},
+                {"doc_id": "d-other", "embedding": [0.0, 1.0] if not current else [1.0, 0.0]},
             ],
         },
         {
             "query_id": "q-2",
             "query_embedding": [0.0, 1.0],
+            "relevance_judgments": {"d2-relevant": 1},
             "candidates": [
-                {"doc_id": "d2-relevant", "embedding": [0.1, 0.9], "relevance": 1},
-                {"doc_id": "d2-other", "embedding": [1.0, 0.0], "relevance": 0},
+                {"doc_id": "d2-relevant", "embedding": [0.1, 0.9]},
+                {"doc_id": "d2-other", "embedding": [1.0, 0.0]},
             ],
         },
     ]
 
 
-def test_labeled_dataset_evaluation_and_snapshot_comparison(tmp_path):
+def test_recall_denominator_includes_relevant_docs_not_retrieved(tmp_path):
+    baseline = tmp_path / "baseline.jsonl"
+    _write(baseline, _rows())
+    result = evaluate_labeled_jsonl(baseline, k=1)
+    # q-1 has two relevant documents, but only one is in the candidate pool.
+    assert result["metrics"]["recall@1"] == 0.75
+
+
+def test_snapshot_comparison_detects_quality_regression(tmp_path):
     baseline, current = tmp_path / "baseline.jsonl", tmp_path / "current.jsonl"
     _write(baseline, _rows())
     _write(current, _rows(current=True))
-
-    result = evaluate_labeled_jsonl(baseline, k=1)
     comparison = compare_labeled_jsonl(baseline, current, k=1)
-
-    assert result["queries"] == 2
-    assert result["metrics"]["recall@1"] == 1.0
-    assert comparison["baseline"]["metrics"]["recall@1"] == 1.0
-    assert comparison["current"]["metrics"]["recall@1"] == 0.5
+    assert comparison["baseline"]["metrics"]["recall@1"] == 0.75
+    assert comparison["current"]["metrics"]["recall@1"] == 0.25
     assert comparison["delta_current_minus_baseline"]["recall@1"] == -0.5
 
 
-def test_rejects_mismatched_query_ids_and_relevance(tmp_path):
+def test_rejects_mismatched_query_ids_and_qrels(tmp_path):
     baseline, current = tmp_path / "baseline.jsonl", tmp_path / "current.jsonl"
     _write(baseline, _rows())
     changed = _rows()
-    changed[0]["candidates"][0]["relevance"] = 0
+    changed[0]["relevance_judgments"]["d-missed"] = 0
     _write(current, changed)
-    with pytest.raises(ValueError, match="relevance labels differ"):
+    with pytest.raises(ValueError, match="relevance judgments differ"):
         compare_labeled_jsonl(baseline, current)
 
 
