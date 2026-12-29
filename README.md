@@ -257,37 +257,6 @@ real embedding model, customer dataset or production-quality result. For
 operational evaluation, use relevance labels and query/document embeddings
 from your own time-separated dataset.
 
-## Evaluate a labeled RAG dataset
-
-For a meaningful retrieval-quality comparison, use a fixed, human-labeled
-query/candidate set and export embeddings from each model or index snapshot.
-The evaluator accepts JSONL with one query per line:
-
-```json
-{"query_id":"q-001","query_embedding":[0.12,0.34],"candidates":[{"doc_id":"doc-a","embedding":[0.11,0.31],"relevance":2},{"doc_id":"doc-b","embedding":[0.72,0.08],"relevance":0}]}
-```
-
-`relevance` is a non-negative graded label (0 means not relevant;
-larger values mean more relevant). Each query must contain the same candidate
-document IDs and relevance labels in the baseline and current files. Candidate
-embeddings and query embeddings may differ between snapshots.
-
-Compare the two snapshots:
-
-```bash
-python benchmarks/evaluate_labeled_dataset.py \
-  --baseline baseline.jsonl \
-  --current current.jsonl \
-  --k 5 \
-  --output retrieval-comparison.json
-```
-
-The report includes macro Recall@k, MRR@k and nDCG@k for each snapshot and
-their current-minus-baseline deltas. This harness does not fetch a dataset or
-call an embedding provider: it evaluates vectors and labels supplied by you.
-Keep the query set, candidate pool and relevance judgments fixed across
-snapshots to avoid confounding model changes with evaluation-set changes.
-
 ## Evaluate a public BEIR-style labeled retrieval set
 
 The JSONL evaluator expects full relevance judgments separately from the

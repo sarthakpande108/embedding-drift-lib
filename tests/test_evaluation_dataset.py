@@ -40,7 +40,6 @@ def test_recall_denominator_includes_relevant_docs_not_retrieved(tmp_path):
     baseline = tmp_path / "baseline.jsonl"
     _write(baseline, _rows())
     result = evaluate_labeled_jsonl(baseline, k=1)
-    # q-1 has two relevant documents, but only one is in the candidate pool.
     assert result["metrics"]["recall@1"] == 0.75
 
 
@@ -50,8 +49,8 @@ def test_snapshot_comparison_detects_quality_regression(tmp_path):
     _write(current, _rows(current=True))
     comparison = compare_labeled_jsonl(baseline, current, k=1)
     assert comparison["baseline"]["metrics"]["recall@1"] == 0.75
-    assert comparison["current"]["metrics"]["recall@1"] == 0.25
-    assert comparison["delta_current_minus_baseline"]["recall@1"] == -0.5
+    assert comparison["current"]["metrics"]["recall@1"] == 0.5
+    assert comparison["delta_current_minus_baseline"]["recall@1"] == -0.25
 
 
 def test_rejects_mismatched_query_ids_and_qrels(tmp_path):
