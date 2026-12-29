@@ -188,3 +188,41 @@ Issues and pull requests are welcome. Contributions that improve statistical val
 ## License
 
 MIT
+
+
+## Reproducible benchmark suite
+
+The benchmark suite measures how the analyser behaves under controlled,
+repeatable distribution changes:
+
+- **Null / unchanged:** estimates the empirical false-positive rate.
+- **Mean shift:** measures detection power at two shift magnitudes.
+- **Scale shift:** measures detection power when population variance changes.
+
+Run it from the repository root:
+
+```bash
+python benchmarks/benchmark_suite.py \
+  --replicates 30 \
+  --samples 96 \
+  --dimensions 16 \
+  --permutations 99 \
+  --json-output benchmark-results.json
+```
+
+Each case reports the detection rate with a 95% Wilson score interval,
+median and p95 analysis latency. The JSON output also records the seed,
+parameters and runtime environment. Reusing the same seed and parameters
+reproduces the generated populations and statistical outcomes; timings will
+vary by machine and system load.
+
+The GitHub Actions benchmark workflow runs a smaller smoke configuration on
+relevant pull requests and uploads its Markdown and JSON output as an artifact.
+Its small replicate count is intended for regression visibility, not for
+making precise statistical claims.
+
+**Scope and limitations:** these are synthetic Gaussian scenarios. They do
+not establish performance on production RAG traffic, detect every kind of
+drift, measure detection delay, or prove retrieval-quality degradation.
+Use representative, time-separated production samples and retrieval
+evaluation metrics before choosing alert thresholds.
