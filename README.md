@@ -226,3 +226,33 @@ not establish performance on production RAG traffic, detect every kind of
 drift, measure detection delay, or prove retrieval-quality degradation.
 Use representative, time-separated production samples and retrieval
 evaluation metrics before choosing alert thresholds.
+
+
+## Retrieval-quality evaluation
+
+Embedding-distribution drift is not the same as retrieval failure. Pair drift
+signals with labeled retrieval evaluations when relevance judgments are
+available. The library exposes macro Recall@k, MRR@k and nDCG@k:
+
+```python
+from embedding_drift_lib.evaluation import retrieval_metrics
+
+metrics = retrieval_metrics(
+    similarity_matrix=query_document_scores,  # shape: queries x documents
+    relevance_matrix=relevance_labels,        # same shape; binary or graded
+    k=5,
+)
+```
+
+A deterministic, synthetic RAG-style example is available:
+
+```bash
+python benchmarks/rag_retrieval_quality.py
+```
+
+It compares retrieval metrics before and after shifting a portion of query
+traffic into a topic absent from the fixed corpus. The fixture is intended
+to demonstrate metric behavior and evaluation wiring, not to represent a
+real embedding model, customer dataset or production-quality result. For
+operational evaluation, use relevance labels and query/document embeddings
+from your own time-separated dataset.
