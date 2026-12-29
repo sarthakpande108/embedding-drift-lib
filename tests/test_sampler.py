@@ -40,9 +40,13 @@ def test_reservoir_uses_each_clusters_own_observation_count():
 def test_fit_distributes_all_reservoir_slots_and_resets_previous_state(monkeypatch):
     import sklearn.cluster
 
+    fitted_counts = []
+    fitted_random_states = []
+
     class FakeMiniBatchKMeans:
         def __init__(self, n_clusters, **kwargs):
-            self.n_clusters = n_clusters
+            fitted_counts.append(n_clusters)
+            fitted_random_states.append(kwargs["random_state"])
 
         def fit(self, vectors):
             return self
@@ -58,6 +62,7 @@ def test_fit_distributes_all_reservoir_slots_and_resets_previous_state(monkeypat
 
     sampler.fit_clusters(baseline)
     assert sampler._quotas == {0: 3, 1: 2, 2: 2}
+    assert fitted_random_states == [7]
 
     for cluster_id in range(3):
         for offset in range(5):
@@ -70,6 +75,26 @@ def test_fit_distributes_all_reservoir_slots_and_resets_previous_state(monkeypat
     assert sampler.size == 0
     assert sampler._cluster_seen == {0: 0, 1: 0, 2: 0}
     assert sampler._total_seen == 0
+    assert fitted_random_states == [7, 7]
+
+
+def test_unseeded_sampler_preserves_unseeded_cluster_initialization(monkeypatch):
+    import sklearn.cluster
+
+    fitted_random_states = []
+
+    class FakeMiniBatchKMeans:
+        def __init__(self, n_clusters, **kwargs):
+            fitted_random_states.append(kwargs["random_state"])
+
+        def fit(self, vectors):
+            return self
+
+    monkeypatch.setattr(sklearn.cluster, "MiniBatchKMeans", FakeMiniBatchKMeans)
+    sampler = StratifiedReservoirSampler(reservoir_size=4, n_clusters=2)
+    sampler.fit_clusters(np.array([[0.0], [1.0]]))
+
+    assert fitted_random_states == [None]
 
 
 def test_fitted_cluster_count_cannot_exceed_reservoir_capacity(monkeypatch):
