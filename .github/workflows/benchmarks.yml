@@ -29,7 +29,7 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev]"
       - name: Test benchmark and retrieval metrics
-        run: python -m pytest -q tests/test_benchmark_suite.py tests/test_evaluation.py
+        run: python -m pytest -q tests/test_benchmark_suite.py tests/test_evaluation.py tests/test_evaluation_dataset.py
       - name: Run synthetic drift benchmark
         run: |
           python benchmarks/benchmark_suite.py \

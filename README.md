@@ -256,3 +256,37 @@ to demonstrate metric behavior and evaluation wiring, not to represent a
 real embedding model, customer dataset or production-quality result. For
 operational evaluation, use relevance labels and query/document embeddings
 from your own time-separated dataset.
+
+## Evaluate a public BEIR-style labeled retrieval set
+
+The JSONL evaluator expects full relevance judgments separately from the
+retrieved candidate pool. This matters for Recall@k: relevant documents that
+were not retrieved must remain in the denominator. The format is:
+
+```json
+{"query_id":"q-001","query_embedding":[0.12,0.34],"relevance_judgments":{"doc-a":2,"doc-b":1},"candidates":[{"doc_id":"doc-a","embedding":[0.11,0.31]},{"doc_id":"doc-c","embedding":[0.72,0.08]}]}
+```
+
+This structure maps cleanly to BEIR's corpus, queries and qrels files. BEIR
+SciFact is a compact public starting point (test split: 300 queries and about
+5K corpus documents). See the [BEIR dataset list](https://github.com/beir-cellar/beir/wiki/Datasets-available)
+and [SciFact dataset card](https://huggingface.co/datasets/BeIR/scifact-qrels).
+You must generate query/document embeddings and candidate rankings using the
+retriever under test, then export each query with its complete qrels and
+retrieved candidate IDs/embeddings. The evaluator does not download datasets
+or choose an embedding model for you.
+
+Run the comparison:
+
+```bash
+python benchmarks/evaluate_labeled_dataset.py \
+  --baseline baseline.jsonl \
+  --current current.jsonl \
+  --k 5 \
+  --output retrieval-comparison.json
+```
+
+Both snapshots must use identical query IDs, candidate IDs/order and full
+relevance judgments. Only embeddings may change. This makes the measured
+metric delta attributable to the embedding/retrieval snapshot rather than
+a changed evaluation set.
