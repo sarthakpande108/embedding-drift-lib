@@ -17,6 +17,9 @@ class StratifiedReservoirSampler:
     replacement in less frequent clusters and bias their samples toward older
     observations. When the reservoir size is not divisible by the cluster
     count, the remaining slots are distributed across the first cluster IDs.
+
+    `random_state` controls both cluster initialization and reservoir
+    replacement, so a seeded sampler is reproducible end to end.
     """
 
     def __init__(
@@ -36,6 +39,7 @@ class StratifiedReservoirSampler:
 
         self.reservoir_size = reservoir_size
         self.n_clusters = n_clusters
+        self.random_state = random_state
         self.per_cluster_quota = reservoir_size // n_clusters
         self.buckets: dict[int, list] = defaultdict(list)
         self.cluster_model = None
@@ -59,7 +63,7 @@ class StratifiedReservoirSampler:
         actual_clusters = min(self.n_clusters, len(vectors), self.reservoir_size)
         self.cluster_model = MiniBatchKMeans(
             n_clusters=actual_clusters,
-            random_state=42,
+            random_state=self.random_state,
             batch_size=1000,
             n_init="auto",
         )
