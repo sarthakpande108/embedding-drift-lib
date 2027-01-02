@@ -29,27 +29,23 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev]"
       - name: Test benchmark and retrieval metrics
-        run: python -m pytest -q tests/test_benchmark_suite.py tests/test_evaluation.py tests/test_evaluation_dataset.py
-      - name: Run synthetic drift benchmark
+        run: python -m pytest -q tests/test_benchmark_suite.py tests/test_evaluation.py tests/test_evaluation_dataset.py tests/test_eval_suite.py
+      - name: Run unified reproducible evaluation suite
         run: |
-          python benchmarks/benchmark_suite.py \
+          python -m benchmarks.run_eval_suite \
             --replicates 12 \
             --samples 64 \
             --dimensions 12 \
             --permutations 49 \
-            --json-output drift-benchmark-results.json | tee drift-benchmark-results.md
-      - name: Run RAG retrieval-quality example
-        run: python benchmarks/rag_retrieval_quality.py | tee retrieval-quality-results.json
-      - name: Add benchmark summary
-        run: |
-          cat drift-benchmark-results.md >> "$GITHUB_STEP_SUMMARY"
-          cat retrieval-quality-results.json >> "$GITHUB_STEP_SUMMARY"
-      - name: Upload benchmark results
+            --seed 20270102 \
+            --output eval-suite-results.json | tee eval-suite-results.stdout.json
+      - name: Add evaluation summary
+        run: cat eval-suite-results.stdout.json >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload evaluation report
         uses: actions/upload-artifact@v4
         with:
-          name: embedding-drift-and-retrieval-benchmarks
+          name: embedding-drift-and-retrieval-evaluation
           path: |
-            drift-benchmark-results.md
-            drift-benchmark-results.json
-            retrieval-quality-results.json
+            eval-suite-results.json
+            eval-suite-results.stdout.json
           if-no-files-found: error
