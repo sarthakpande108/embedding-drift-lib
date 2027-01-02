@@ -38,7 +38,7 @@ def test_suite_runs_synthetic_drift_and_labeled_retrieval(tmp_path):
         replicates=2,
         samples=16,
         dimensions=4,
-        permutations=3,
+        permutations=23,
         seed=42,
         baseline_path=baseline,
         current_path=current,
@@ -66,7 +66,7 @@ def test_suite_requires_both_retrieval_snapshots_or_neither():
             replicates=2,
             samples=16,
             dimensions=4,
-            permutations=3,
+            permutations=23,
             baseline_path="baseline.jsonl",
         )
 
