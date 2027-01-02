@@ -290,3 +290,30 @@ Both snapshots must use identical query IDs, candidate IDs/order and full
 relevance judgments. Only embeddings may change. This makes the measured
 metric delta attributable to the embedding/retrieval snapshot rather than
 a changed evaluation set.
+
+
+## Unified evaluation suite
+
+Run the controlled drift benchmark and produce one machine-readable report:
+
+```bash
+python -m benchmarks.run_eval_suite \
+  --replicates 12 --samples 64 --dimensions 12 \
+  --permutations 49 --seed 20270102 \
+  --output eval-suite-results.json
+```
+
+The report keeps two evaluation dimensions separate:
+
+- **Embedding drift:** empirical null detection rate and power for predefined mean/scale shifts, with Wilson intervals and latency summaries.
+- **Retrieval quality (optional):** Recall@k, MRR@k and nDCG@k baseline/current deltas on identical queries, complete qrels and candidate IDs/order.
+
+To include a labeled retrieval comparison, supply both exported JSONL snapshots:
+
+```bash
+python -m benchmarks.run_eval_suite \
+  --baseline baseline.jsonl --current current.jsonl --k 10 \
+  --output complete-eval-report.json
+```
+
+The report fingerprints both retrieval files with SHA-256 and records Python, NumPy and platform metadata. It deliberately does not combine drift significance and retrieval quality into a single score. Synthetic drift smoke tests do not replace a time-separated evaluation on your own model and representative relevance labels. Public BEIR/SciFact qrels can supply relevance judgments, but a retriever must still generate the query/document embeddings and candidate pool being tested.
